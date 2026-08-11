@@ -21,16 +21,17 @@ use ScrapyardIO\Tubes\Contracts\Framebuffers\Enums\RenderType;
 use ScrapyardIO\Tubes\Contracts\Framebuffers\FormatSpec;
 use ScrapyardIO\Tubes\Contracts\Framebuffers\OpenGLFramebuffer;
 use ScrapyardIO\Tubes\Framebuffers\DeferredFramebuffer;
+use ScrapyardIO\Tubes\Framebuffers\PixelStore;
 
 /**
  * Tubes OpenGL Deferred framebuffer (driver key `open-gl`).
  *
  * GLFW owns the window/context; draws go through microscrap/open-gl.
- * Patterns (headless hidden window, attachedTo, Retina sync) reference
- * historical glfw-gfx GLFWOpenGLFramebuffer — without Fabricate PixelGrid.
- *
  * Until ext-opengl exposes readback, dump/getPixel use a CPU shadow of logical
  * pixels dual-written with scissor+clear presents.
+ *
+ * Headless PanelIC: dirty rects → {@see RenderType::PARTIAL} dumps; host RGBA
+ * words pack to IC FormatSpec (fast ROW_MAJOR B16, not per-pixel PixelStore).
  */
 class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
 {
@@ -46,8 +47,22 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
 
     protected float $content_scale_y = 1.0;
 
-    /** @var array<int, int> logical pixel colors (ARGB-ish int) */
+    /** @var array<int, int> logical pixel colors (0xRRGGBBAA) */
     protected array $shadow = [];
+
+    /**
+     * Inclusive dirty rectangles [left, top, right, bottom] — coalesced at flush.
+     *
+     * @var array<int, array{0: int, 1: int, 2: int, 3: int}>
+     */
+    protected array $dirty_regions = [];
+
+    protected int $dirty_defer_depth = 0;
+
+    /**
+     * @var array{0: int, 1: int, 2: int, 3: int}|null
+     */
+    protected ?array $deferred_dirty_union = null;
 
     public function __construct(
         int $width,
@@ -143,6 +158,7 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
         $this->applyClearColor($color);
         GL::disable(EnableCap::GL_SCISSOR_TEST);
         GL::clear(ClearBufferMask::GL_COLOR_BUFFER_BIT);
+        $this->markAllDirty();
 
         return $this;
     }
@@ -171,6 +187,7 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
         }
 
         $this->glFillRect($left, $top, $cw, $ch, $color);
+        $this->markDirty($left, $top, $right - 1, $bottom - 1);
 
         return $this;
     }
@@ -192,6 +209,7 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
 
         $this->shadow[($y * $this->width) + $x] = $value;
         $this->glFillRect($x, $y, 1, 1, $value);
+        $this->markDirty($x, $y, $x, $y);
 
         return $this;
     }
@@ -218,7 +236,7 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
 
     public function dump(?int $layer = null): string
     {
-        return $this->packShadow($this->host_format);
+        return $this->packRgbaWords($this->shadow, $this->width, $this->height, $this->host_format);
     }
 
     /**
@@ -226,31 +244,273 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
      */
     public function flush(FormatSpec $spec, bool $as_array = false): string|array
     {
-        $bytes = $this->packShadow($spec);
+        if (! $this->isHeadless()) {
+            $this->present();
 
-        if (! $as_array) {
-            return $bytes;
+            return $as_array ? [] : '';
         }
 
-        return [
-            new DumpedBuffer(
-                RenderType::FULL,
+        if ($this->dirty_regions === []) {
+            return $as_array ? [] : '';
+        }
+
+        $regions = $this->coalesceDirtyRegions($this->dirty_regions);
+        $this->dirty_regions = [];
+
+        $whole = count($regions) === 1
+            && $regions[0][0] === 0
+            && $regions[0][1] === 0
+            && $regions[0][2] === ($this->width - 1)
+            && $regions[0][3] === ($this->height - 1);
+
+        if ($whole) {
+            $bytes = $this->packRgbaWords($this->shadow, $this->width, $this->height, $spec);
+
+            if (! $as_array) {
+                return $bytes;
+            }
+
+            return [
+                new DumpedBuffer(
+                    RenderType::FULL,
+                    $spec,
+                    $bytes,
+                    width: $this->width,
+                    height: $this->height,
+                ),
+            ];
+        }
+
+        $updates = [];
+
+        foreach ($regions as [$left, $top, $right, $bottom]) {
+            $regionW = ($right - $left) + 1;
+            $regionH = ($bottom - $top) + 1;
+            $words = $this->sliceShadow($left, $top, $regionW, $regionH);
+            $bytes = $this->packRgbaWords($words, $regionW, $regionH, $spec);
+
+            $updates[] = new DumpedBuffer(
+                RenderType::PARTIAL,
                 $spec,
                 $bytes,
-                width: $this->width,
-                height: $this->height,
-            ),
-        ];
+                origin_x: $left,
+                origin_y: $top,
+                width: $regionW,
+                height: $regionH,
+            );
+        }
+
+        if (! $as_array) {
+            $joined = '';
+            foreach ($updates as $frame) {
+                $joined .= $frame->raw_data;
+            }
+
+            return $joined;
+        }
+
+        return $updates;
+    }
+
+    /**
+     * @param  callable(): void  $draw
+     */
+    public function deferDirty(callable $draw): static
+    {
+        $this->dirty_defer_depth++;
+
+        try {
+            $draw();
+        } finally {
+            $this->dirty_defer_depth--;
+
+            if ($this->dirty_defer_depth === 0 && ! is_null($this->deferred_dirty_union)) {
+                [$left, $top, $right, $bottom] = $this->deferred_dirty_union;
+                $this->deferred_dirty_union = null;
+                $this->markDirty($left, $top, $right, $bottom);
+            }
+        }
+
+        return $this;
     }
 
     public function damageGranularity(): DamageGranularity
     {
+        if ($this->isHeadless()) {
+            return DamageGranularity::pixel($this->width, $this->height);
+        }
+
         return DamageGranularity::wholeSurface($this->width, $this->height);
     }
 
     public function preservesContentsOnPresent(): bool
     {
-        return false;
+        // CPU shadow survives swap; headless PanelIC can erase/prime for PARTIAL.
+        return $this->isHeadless();
+    }
+
+    public function markAllDirty(): static
+    {
+        $this->deferred_dirty_union = null;
+        $this->dirty_regions = [[0, 0, $this->width - 1, $this->height - 1]];
+
+        return $this;
+    }
+
+    protected function markDirty(int $left, int $top, int $right, int $bottom): void
+    {
+        $left = max(0, $left);
+        $top = max(0, $top);
+        $right = min($this->width - 1, $right);
+        $bottom = min($this->height - 1, $bottom);
+
+        if (($left > $right) || ($top > $bottom)) {
+            return;
+        }
+
+        if ($this->dirty_defer_depth > 0) {
+            if (is_null($this->deferred_dirty_union)) {
+                $this->deferred_dirty_union = [$left, $top, $right, $bottom];
+
+                return;
+            }
+
+            $this->deferred_dirty_union[0] = min($this->deferred_dirty_union[0], $left);
+            $this->deferred_dirty_union[1] = min($this->deferred_dirty_union[1], $top);
+            $this->deferred_dirty_union[2] = max($this->deferred_dirty_union[2], $right);
+            $this->deferred_dirty_union[3] = max($this->deferred_dirty_union[3], $bottom);
+
+            return;
+        }
+
+        $this->dirty_regions[] = [$left, $top, $right, $bottom];
+    }
+
+    /**
+     * @param  array<int, array{0: int, 1: int, 2: int, 3: int}>  $regions
+     * @return array<int, array{0: int, 1: int, 2: int, 3: int}>
+     */
+    protected function coalesceDirtyRegions(array $regions): array
+    {
+        if ($regions === []) {
+            return [];
+        }
+
+        $pending = array_values($regions);
+        $merged = [];
+
+        while ($pending !== []) {
+            [$left, $top, $right, $bottom] = array_shift($pending);
+            $grew = true;
+
+            while ($grew) {
+                $grew = false;
+                $next = [];
+
+                foreach ($pending as $rect) {
+                    [$rl, $rt, $rr, $rb] = $rect;
+                    $overlaps = ! ($rr < $left - 1 || $rl > $right + 1 || $rb < $top - 1 || $rt > $bottom + 1);
+
+                    if ($overlaps) {
+                        $left = min($left, $rl);
+                        $top = min($top, $rt);
+                        $right = max($right, $rr);
+                        $bottom = max($bottom, $rb);
+                        $grew = true;
+                    } else {
+                        $next[] = $rect;
+                    }
+                }
+
+                $pending = $next;
+            }
+
+            $merged[] = [$left, $top, $right, $bottom];
+        }
+
+        return $merged;
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    protected function sliceShadow(int $x, int $y, int $width, int $height): array
+    {
+        $words = [];
+
+        for ($row = 0; $row < $height; $row++) {
+            $src = (($y + $row) * $this->width) + $x;
+            for ($col = 0; $col < $width; $col++) {
+                $words[] = $this->shadow[$src + $col] ?? 0;
+            }
+        }
+
+        return $words;
+    }
+
+    /**
+     * Pack shadow / region words (0xRRGGBBAA) into a target FormatSpec byte stream.
+     *
+     * @param  array<int, int>  $words
+     */
+    protected function packRgbaWords(array $words, int $width, int $height, FormatSpec $spec): string
+    {
+        if (
+            $spec->pixel_format === PixelFormat::ROW_MAJOR
+            && $spec->bit_depth === BitDepth::B32
+            && ($spec->endianness ?? Endianness::MSB) === Endianness::MSB
+        ) {
+            return $this->packWordChunks($words, 'N*');
+        }
+
+        if (
+            $spec->pixel_format === PixelFormat::ROW_MAJOR
+            && $spec->bit_depth === BitDepth::B16
+        ) {
+            $msb = ($spec->endianness ?? Endianness::MSB) !== Endianness::LSB;
+            $packed = [];
+
+            foreach ($words as $word) {
+                $r = ($word >> 24) & 0xFF;
+                $g = ($word >> 16) & 0xFF;
+                $b = ($word >> 8) & 0xFF;
+                $packed[] = (($r & 0xF8) << 8) | (($g & 0xFC) << 3) | ($b >> 3);
+            }
+
+            return $this->packWordChunks($packed, $msb ? 'n*' : 'v*');
+        }
+
+        $temp = new PixelStore($width, $height, $spec, 1);
+        $i = 0;
+
+        for ($row = 0; $row < $height; $row++) {
+            for ($col = 0; $col < $width; $col++) {
+                $temp->setPixel($col, $row, $words[$i] ?? 0);
+                $i++;
+            }
+        }
+
+        return $temp->dump();
+    }
+
+    /**
+     * @param  array<int, int>  $words
+     */
+    protected function packWordChunks(array $words, string $format): string
+    {
+        if ($words === []) {
+            return '';
+        }
+
+        $bytes = '';
+        $chunkSize = 512;
+
+        for ($offset = 0, $count = count($words); $offset < $count; $offset += $chunkSize) {
+            $chunk = array_slice($words, $offset, $chunkSize);
+            $bytes .= pack($format, ...$chunk);
+        }
+
+        return $bytes;
     }
 
     protected function bindContext(): void
@@ -311,28 +571,6 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
         $a = ($color & 0xFF) / 255.0;
 
         GL::clearColor($r, $g, $b, $a);
-    }
-
-    protected function packShadow(FormatSpec $spec): string
-    {
-        $bytes = '';
-
-        foreach ($this->shadow as $color) {
-            $bytes .= match ($spec->bit_depth) {
-                BitDepth::B8 => chr($color & 0xFF),
-                BitDepth::B16 => (($spec->endianness ?? Endianness::MSB) === Endianness::LSB)
-                    ? chr($color & 0xFF).chr(($color >> 8) & 0xFF)
-                    : chr(($color >> 8) & 0xFF).chr($color & 0xFF),
-                BitDepth::B24 => chr(($color >> 16) & 0xFF).chr(($color >> 8) & 0xFF).chr($color & 0xFF),
-                BitDepth::B32 => chr(($color >> 24) & 0xFF)
-                    .chr(($color >> 16) & 0xFF)
-                    .chr(($color >> 8) & 0xFF)
-                    .chr($color & 0xFF),
-                default => chr(($color >> 16) & 0xFF).chr(($color >> 8) & 0xFF).chr($color & 0xFF),
-            };
-        }
-
-        return $bytes;
     }
 
     protected function requireWindow(): GlfwWindow

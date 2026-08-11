@@ -2,6 +2,8 @@
 
 namespace Microscrap\GFX\OGX;
 
+use ScrapyardIO\Tubes\Contracts\Framebuffers\DeferredFramebuffer;
+use ScrapyardIO\Tubes\Contracts\Rendering\ProvisionsHeadlessFramebuffer;
 use ScrapyardIO\Tubes\Rendering\Concerns\DrawsText;
 use ScrapyardIO\Tubes\Rendering\Renderer2D;
 
@@ -11,10 +13,16 @@ use ScrapyardIO\Tubes\Rendering\Renderer2D;
  * Presentation owns the buffer; bind via {@see setFramebuffer()} before drawing.
  * Geometry: Adafruit/phpdafruit scan conversion (no rotation / clip stack).
  * Text: tubes {@see DrawsText} (ClassicFont + custom GFXFont via setFont).
+ * PanelIC: {@see provisionHeadlessFramebuffer()} — present flushes to IC FormatSpec.
  */
-class OpenGLRenderer2D extends Renderer2D
+class OpenGLRenderer2D extends Renderer2D implements ProvisionsHeadlessFramebuffer
 {
     use DrawsText;
+
+    public function provisionHeadlessFramebuffer(int $width, int $height): DeferredFramebuffer
+    {
+        return OgxFramebuffer::sized($width, $height, OgxFramebuffer::rgbaSpec());
+    }
 
     public function drawPixel(int $x, int $y, int $color): static
     {
@@ -167,8 +175,17 @@ class OpenGLRenderer2D extends Renderer2D
             return $this;
         }
 
-        $this->drawVerticalLine($x0, $y0 - $r, (2 * $r) + 1, $color);
-        $this->fillCircleHelper($x0, $y0, $r, 0x3, 0, $color);
+        $draw = function () use ($x0, $y0, $r, $color): void {
+            $this->drawVerticalLine($x0, $y0 - $r, (2 * $r) + 1, $color);
+            $this->fillCircleHelper($x0, $y0, $r, 0x3, 0, $color);
+        };
+
+        $fb = $this->framebuffer();
+        if ($fb instanceof OgxFramebuffer) {
+            $fb->deferDirty($draw);
+        } else {
+            $draw();
+        }
 
         return $this;
     }
@@ -179,35 +196,44 @@ class OpenGLRenderer2D extends Renderer2D
             return $this;
         }
 
-        $f = 1 - $r;
-        $ddf_x = 1;
-        $ddf_y = -2 * $r;
-        $x = 0;
-        $y = $r;
+        $draw = function () use ($x0, $y0, $r, $color): void {
+            $f = 1 - $r;
+            $ddf_x = 1;
+            $ddf_y = -2 * $r;
+            $x = 0;
+            $y = $r;
 
-        $this->drawPixel($x0, $y0 + $r, $color)
-            ->drawPixel($x0, $y0 - $r, $color)
-            ->drawPixel($x0 + $r, $y0, $color)
-            ->drawPixel($x0 - $r, $y0, $color);
+            $this->drawPixel($x0, $y0 + $r, $color)
+                ->drawPixel($x0, $y0 - $r, $color)
+                ->drawPixel($x0 + $r, $y0, $color)
+                ->drawPixel($x0 - $r, $y0, $color);
 
-        while ($x < $y) {
-            if ($f >= 0) {
-                $y--;
-                $ddf_y += 2;
-                $f += $ddf_y;
+            while ($x < $y) {
+                if ($f >= 0) {
+                    $y--;
+                    $ddf_y += 2;
+                    $f += $ddf_y;
+                }
+                $x++;
+                $ddf_x += 2;
+                $f += $ddf_x;
+
+                $this->drawPixel($x0 + $x, $y0 + $y, $color)
+                    ->drawPixel($x0 - $x, $y0 + $y, $color)
+                    ->drawPixel($x0 + $x, $y0 - $y, $color)
+                    ->drawPixel($x0 - $x, $y0 - $y, $color)
+                    ->drawPixel($x0 + $y, $y0 + $x, $color)
+                    ->drawPixel($x0 - $y, $y0 + $x, $color)
+                    ->drawPixel($x0 + $y, $y0 - $x, $color)
+                    ->drawPixel($x0 - $y, $y0 - $x, $color);
             }
-            $x++;
-            $ddf_x += 2;
-            $f += $ddf_x;
+        };
 
-            $this->drawPixel($x0 + $x, $y0 + $y, $color)
-                ->drawPixel($x0 - $x, $y0 + $y, $color)
-                ->drawPixel($x0 + $x, $y0 - $y, $color)
-                ->drawPixel($x0 - $x, $y0 - $y, $color)
-                ->drawPixel($x0 + $y, $y0 + $x, $color)
-                ->drawPixel($x0 - $y, $y0 + $x, $color)
-                ->drawPixel($x0 + $y, $y0 - $x, $color)
-                ->drawPixel($x0 - $y, $y0 - $x, $color);
+        $fb = $this->framebuffer();
+        if ($fb instanceof OgxFramebuffer) {
+            $fb->deferDirty($draw);
+        } else {
+            $draw();
         }
 
         return $this;

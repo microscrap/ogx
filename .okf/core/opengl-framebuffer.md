@@ -20,3 +20,13 @@ Named **OgxFramebuffer** (not OpenGlFramebuffer) so the concrete class does not 
 - Draws via `Microscrap\Bindings\OpenGL\GL` (scissor + clear)
 - `present()` → `Context::swapBuffers` only (no `pollEvents` — see [Present vs poll](../traps/present-vs-poll.md))
 - `fill(int)` — engine clear (contract `clear()` fills 0)
+
+## PanelIC / FormatSpec flush (headless)
+
+CPU shadow is authoritative (no GL readback yet). Host words are `0xRRGGBBAA`:
+
+- Dirty rects on draw; `deferDirty()` unions circle/text runs into one bbox
+- Whole-surface dirty → `RenderType::FULL`
+- Sparse dirty → `RenderType::PARTIAL` (shadow slice + pack)
+- ROW_MAJOR B32 / B16 → chunked `pack()` (RGBA→RGB565); other specs via `PixelStore`
+- `damageGranularity()` is **pixel** when headless so PanelIC `supportsPartialRefresh()` engages

@@ -1,5 +1,9 @@
 # Log
 
+## 2026-08-11
+
+* **Perf (draft)**: Headless PanelIC flush — dirty rects + PARTIAL dumps; RGBA→RGB565 via chunked `pack()` (old `packShadow` treated RGBA low-16 as RGB565). `damageGranularity()` pixel when headless; `OpenGLRenderer2D` circles use `deferDirty()`. Amended [OgxFramebuffer](core/opengl-framebuffer.md).
+
 ## 2026-08-09
 
 * **Implement (draft)**: [OpenGLInputHandler](core/opengl-input-handler.md) — tubes `InputHandler` for open-gl; `OpenGLWindowHandler::pollNative` fans out after `Window::pollEvents` into glfw `Input` device snapshots (keyboard/mouse/GamePad/GameController). Pest `OpenGLInputHandlerTest`. Trap: [GLFW enum aliases vs PHP 8.4](traps/glfw-enum-aliases.md); local `GlfwAxisIndex`.
