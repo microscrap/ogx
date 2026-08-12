@@ -2,7 +2,7 @@
     "name": "microscrap/ogx",
     "description": "OpenGL plugin for ScrapyardIO Tubes — DeferredFramebuffer, WindowHandler, Rendering Engine, and Input Handler.",
     "type": "library",
-    "version": "0.7.1",
+    "version": "0.7.2",
     "keywords": [
         "framework",
         "scrapyard-io",
