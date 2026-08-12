@@ -13,8 +13,14 @@ Do not put `glfwPollEvents` inside both `present()` and `pollEvents()` — windo
 
 **Ownership:**
 
-- `OgxFramebuffer::present()` → make context current, sync drawable, `swapBuffers`
+- `OgxFramebuffer::present()` → make context current, sync drawable, `swapBuffers` (no CGL, no `pollEvents`)
 - `OpenGLWindowHandler::pollNative()` → `Window::pollEvents()` then `OpenGLInputHandler::poll()`
 - `OpenGLInputHandler::poll()` → samples glfw `Input` only (never `pollEvents`)
 
 Headless `OgxFramebuffer::sized()->present()` still draws/swaps; call `Window::pollEvents()` yourself only if you need input/close flags.
+
+# Related
+
+- [OpenGLWindowHandler](../core/opengl-window-handler.md)
+- [OpenGL VSync](../core/vsync.md)
+- [macOS glfwSwapInterval(0) is ignored](darwin-swap-interval.md)

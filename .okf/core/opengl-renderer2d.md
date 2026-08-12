@@ -26,6 +26,7 @@ Primitives: pixels, segments, lines (Bresenham), rects / round-rects, circles / 
 
 - Bind with `setFramebuffer(Framebuffer &$fb)` before drawing — same instance, no RAM copy.
 - Does **not** present or own the window; Canvas / `OpenGLWindowHandler` still owns present/poll.
+- Windowed `fillRect` / `setPixel` go through GPU scissor+clear and skip the CPU shadow; headless still dual-writes for dump.
 - Not registered on a factory this pass (implementation only).
 - String `setFont('slug')` needs the tubes `font` container binding (FontManager); pass a `GFXFont` instance when running outside the app.
 
@@ -33,3 +34,5 @@ Primitives: pixels, segments, lines (Bresenham), rects / round-rects, circles / 
 
 - tubes `.okf/core/rendering.md` + `.okf/core/fonts.md`
 - [OgxFramebuffer](opengl-framebuffer.md)
+- [OpenGL VSync](vsync.md)
+- [No GL readback yet](../traps/no-gl-readback.md)

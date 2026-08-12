@@ -9,4 +9,10 @@ status: draft
 
 # Trap
 
-Do not assume `dump()` samples the GPU backbuffer. Shadow tracks logical writes from `setPixel` / `fillRectRaw` / `clear`.
+Do not assume `dump()` samples the GPU backbuffer. Headless `setPixel` / `fillRectRaw` / `fill` dual-write a CPU shadow for dump/getPixel. **Windowed** draws skip that shadow (GPU scissor+clear is the on-screen path) — dump/getPixel on a windowed buffer are stale until GL readback exists.
+
+# Related
+
+- [OgxFramebuffer](../core/opengl-framebuffer.md)
+- [OpenGLRenderer2D](../core/opengl-renderer2d.md)
+- [OpenGL VSync](../core/vsync.md)

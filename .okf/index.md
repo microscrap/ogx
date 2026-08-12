@@ -18,6 +18,7 @@ OpenGL Deferred framebuffer companion for tubes (`extendDeferred('open-gl')`). C
 
 * [OgxFramebuffer](core/opengl-framebuffer.md)
 * [OpenGLWindowHandler](core/opengl-window-handler.md)
+* [OpenGL VSync](core/vsync.md) - `setVsync` / CGL when the interval changes; Uncapped must exceed the panel. (`draft`)
 * [OpenGLInputHandler](core/opengl-input-handler.md)
 * [OpenGLRenderer2D](core/opengl-renderer2d.md)
 * [OgxServiceProvider](core/service-provider.md)
@@ -33,6 +34,7 @@ OpenGL Deferred framebuffer companion for tubes (`extendDeferred('open-gl')`). C
 * [Concrete vs OpenGLFramebuffer casing](traps/darwin-classname-collision.md)
 * [Present vs poll ownership](traps/present-vs-poll.md)
 * [GLFW binding enum aliases vs PHP 8.4](traps/glfw-enum-aliases.md)
+* [macOS glfwSwapInterval(0) is ignored](traps/darwin-swap-interval.md)
 
 # Log
 

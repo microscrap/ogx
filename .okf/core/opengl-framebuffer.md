@@ -18,7 +18,9 @@ Named **OgxFramebuffer** (not OpenGlFramebuffer) so the concrete class does not 
 - `::sized()` — hidden GLFW window (headless)
 - `::attachedTo(GlfwWindow, …)` — borrow app window
 - Draws via `Microscrap\Bindings\OpenGL\GL` (scissor + clear)
-- `present()` → `Context::swapBuffers` only (no `pollEvents` — see [Present vs poll](../traps/present-vs-poll.md))
+- `present()` → make current, `Context::swapBuffers` only (no `pollEvents` — see [Present vs poll](../traps/present-vs-poll.md))
+- `setSwapInterval(0|1)` — honored by `bindContext()` so vsync is a toggle, not a hardcoded `1`. On Darwin, CGL `SWAP_INTERVAL` is applied when the interval changes; see [macOS swap interval](../traps/darwin-swap-interval.md). Linux uses GLFW `swapInterval`.
+- Windowed `fill` / `fillRectRaw` / `setPixel` skip the CPU shadow (present is GPU scissor+clear). Headless still dual-writes for dump/getPixel.
 - `fill(int)` — engine clear (contract `clear()` fills 0)
 
 ## PanelIC / FormatSpec flush (headless)
@@ -30,3 +32,10 @@ CPU shadow is authoritative (no GL readback yet). Host words are `0xRRGGBBAA`:
 - Sparse dirty → `RenderType::PARTIAL` (shadow slice + pack)
 - ROW_MAJOR B32 / B16 → chunked `pack()` (RGBA→RGB565); other specs via `PixelStore`
 - `damageGranularity()` is **pixel** when headless so PanelIC `supportsPartialRefresh()` engages
+
+# Related
+
+- [OpenGLWindowHandler](opengl-window-handler.md)
+- [OpenGL VSync](vsync.md)
+- [No GL readback yet](../traps/no-gl-readback.md)
+- [macOS glfwSwapInterval(0) is ignored](../traps/darwin-swap-interval.md)

@@ -32,6 +32,10 @@ class OpenGLWindowHandler extends WindowHandler
 
     protected ?OpenGLInputHandler $input_handler = null;
 
+    protected bool $vsync = true;
+
+    protected bool $vsyncPushed = false;
+
     protected function defineFormatSpec(): FormatSpec
     {
         return OgxFramebuffer::rgbaSpec();
@@ -76,7 +80,9 @@ class OpenGLWindowHandler extends WindowHandler
         }
 
         Context::makeContextCurrent($window);
-        Context::swapInterval(1);
+        Context::swapInterval($this->vsync ? 1 : 0);
+        DarwinCglSwapInterval::apply($this->vsync ? 1 : 0);
+        $this->vsyncPushed = true;
 
         $this->native_window = $window;
         $this->owns_window = true;
@@ -89,12 +95,15 @@ class OpenGLWindowHandler extends WindowHandler
             throw new WindowException('OpenGLWindowHandler has no native window for bindFramebuffer().');
         }
 
-        return OgxFramebuffer::attachedTo(
+        $framebuffer = OgxFramebuffer::attachedTo(
             $this->native_window,
             $this->formatSpec(),
             $this->width(),
             $this->height(),
         );
+        $framebuffer->setSwapInterval($this->vsync ? 1 : 0);
+
+        return $framebuffer;
     }
 
     protected function presentNative(): void
@@ -156,6 +165,40 @@ class OpenGLWindowHandler extends WindowHandler
     public function glfwWindow(): ?GlfwWindow
     {
         return $this->native_window;
+    }
+
+    /**
+     * GLFW swap interval: on = 1 (tear-free), off = 0 (app FramePacer owns the cap).
+     * On Darwin, CGL swap interval is applied only when this value changes.
+     */
+    public function setVsync(bool $on): static
+    {
+        if ($this->vsync === $on && $this->vsyncPushed) {
+            return $this;
+        }
+
+        $this->vsync = $on;
+        $this->vsyncPushed = true;
+        $interval = $on ? 1 : 0;
+
+        if ($this->framebuffer instanceof OgxFramebuffer) {
+            $this->framebuffer->setSwapInterval($interval);
+
+            return $this;
+        }
+
+        if (! is_null($this->native_window)) {
+            Context::makeContextCurrent($this->native_window);
+            Context::swapInterval($interval);
+            DarwinCglSwapInterval::apply($interval);
+        }
+
+        return $this;
+    }
+
+    public function vsync(): bool
+    {
+        return $this->vsync;
     }
 
     /**

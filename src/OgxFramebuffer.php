@@ -60,6 +60,13 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
     protected int $dirty_defer_depth = 0;
 
     /**
+     * GLFW swap interval applied in {@see bindContext()} (1 = vsync, 0 = off).
+     */
+    protected int $swapInterval = 1;
+
+    protected bool $swapIntervalPushed = false;
+
+    /**
      * @var array{0: int, 1: int, 2: int, 3: int}|null
      */
     protected ?array $deferred_dirty_union = null;
@@ -127,6 +134,34 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
         return $this->native_window;
     }
 
+    /**
+     * 0 = vsync off, 1 = vsync on. Native CGL/GLFW calls run only when the interval changes.
+     */
+    public function setSwapInterval(int $interval): static
+    {
+        $interval = $interval <= 0 ? 0 : 1;
+
+        if ($this->swapInterval === $interval && $this->swapIntervalPushed) {
+            return $this;
+        }
+
+        $this->swapInterval = $interval;
+        $this->swapIntervalPushed = true;
+
+        if (! is_null($this->native_window)) {
+            Context::makeContextCurrent($this->native_window);
+            Context::swapInterval($this->swapInterval);
+            DarwinCglSwapInterval::apply($this->swapInterval);
+        }
+
+        return $this;
+    }
+
+    public function swapInterval(): int
+    {
+        return $this->swapInterval;
+    }
+
     public function isHeadless(): bool
     {
         return $this->owns_window;
@@ -153,7 +188,9 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
      */
     public function fill(int $color): static
     {
-        $this->shadow = array_fill(0, $this->width * $this->height, $color);
+        if ($this->isHeadless()) {
+            $this->shadow = array_fill(0, $this->width * $this->height, $color);
+        }
         $this->requireWindow();
         $this->applyClearColor($color);
         GL::disable(EnableCap::GL_SCISSOR_TEST);
@@ -180,9 +217,13 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
             return $this;
         }
 
-        for ($py = $top; $py < $bottom; $py++) {
-            for ($px = $left; $px < $right; $px++) {
-                $this->shadow[($py * $this->width) + $px] = $color;
+        // Windowed present is GPU scissor+clear + swap. The CPU shadow is only
+        // for headless dump/getPixel (no GL readback yet).
+        if ($this->isHeadless()) {
+            for ($py = $top; $py < $bottom; $py++) {
+                for ($px = $left; $px < $right; $px++) {
+                    $this->shadow[($py * $this->width) + $px] = $color;
+                }
             }
         }
 
@@ -207,7 +248,9 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
             return $this;
         }
 
-        $this->shadow[($y * $this->width) + $x] = $value;
+        if ($this->isHeadless()) {
+            $this->shadow[($y * $this->width) + $x] = $value;
+        }
         $this->glFillRect($x, $y, 1, 1, $value);
         $this->markDirty($x, $y, $x, $y);
 
@@ -517,7 +560,7 @@ class OgxFramebuffer extends DeferredFramebuffer implements OpenGLFramebuffer
     {
         $window = $this->requireWindow();
         Context::makeContextCurrent($window);
-        Context::swapInterval(1);
+        Context::swapInterval($this->swapInterval);
         $this->syncDrawableSize();
     }
 

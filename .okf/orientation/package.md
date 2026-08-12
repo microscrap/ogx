@@ -19,6 +19,7 @@ Composer `microscrap/ogx` **0.7.0** — registers tubes framebuffer **`open-gl`*
 | Publish | `tubes-framebuffers-open-gl`, `tubes-windows-open-gl` |
 | Requires | `microscrap/glfw` ^0.7, `microscrap/open-gl` ^0.7, `ext-opengl`, `scrapyard-io/tubes` ^0.7 (umbrella — Windows not a split package yet) |
 | Human Input | `OpenGLInputHandler` via `$windowHandler->inputHandler()` → wrap in `EngineInput` |
+| VSync | `setVsync` / `setSwapInterval` — Darwin CGL when the interval changes; Linux GLFW only. VSync OFF + Uncapped must exceed the panel. |
 
 # What it is not
 

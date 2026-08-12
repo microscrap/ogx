@@ -1,5 +1,11 @@
 # Log
 
+## 2026-08-12
+
+* **VSync toggle**: `OpenGLWindowHandler::setVsync` + `OgxFramebuffer::setSwapInterval`. `bindContext()` uses the stored interval (no longer hardcodes `1`).
+* **Darwin unlock**: `DarwinCglSwapInterval` sets CGL `kCGLCPSwapInterval` when the interval changes — `glfwSwapInterval(0)` does not unlock macOS NSOpenGL. Do not call CGL on every present. Trap [darwin-swap-interval](traps/darwin-swap-interval.md).
+* **VSync core**: [OpenGL VSync](core/vsync.md) — CGL on interval change only; windowed shadow skip; Uncapped must exceed the panel (verified 2026-08-12).
+
 ## 2026-08-11
 
 * **Perf (draft)**: Headless PanelIC flush — dirty rects + PARTIAL dumps; RGBA→RGB565 via chunked `pack()` (old `packShadow` treated RGBA low-16 as RGB565). `damageGranularity()` pixel when headless; `OpenGLRenderer2D` circles use `deferDirty()`. Amended [OgxFramebuffer](core/opengl-framebuffer.md).
